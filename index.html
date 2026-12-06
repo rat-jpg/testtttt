@@ -1,0 +1,916 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#04060a">
+<title>Home</title>
+<style>
+  :root {
+    --ink: rgba(244, 238, 226, 0.92);
+    --dim: rgba(244, 238, 226, 0.66);
+    --tile: rgba(5, 8, 14, 0.62);
+    --tile-hover: rgba(10, 14, 24, 0.8);
+    --edge: rgba(244, 238, 226, 0.18);
+    --mono: ui-monospace, "Geist Mono", "SF Mono", Menlo, Consolas, monospace;
+    --serif: "Noto Serif Display", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: #04060a; overflow: hidden; }
+
+  /* layers, back to front: the photo, its ASCII version, lights and falling things, dimming, UI */
+  #world, #dim, #scrim { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  #world { z-index: 1; transition: opacity .6s ease; }
+  #world.off { opacity: 0; }
+  #photo, #ascii, #fx { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #photo { object-fit: cover; }
+  #dim { z-index: 2; background: #000; opacity: 0.25; pointer-events: none; }
+  #scrim { z-index: 3; pointer-events: none;
+    background: radial-gradient(ellipse 60% 50% at 50% 46%, rgba(2, 4, 8, 0.5), rgba(2, 4, 8, 0) 100%); }
+  #msg { position: fixed; z-index: 6; left: 50%; top: 70px; transform: translateX(-50%); width: min(520px, calc(100vw - 32px));
+    padding: 10px 14px; background: rgba(5, 8, 14, 0.85); border: 1px solid var(--edge); color: var(--dim);
+    font: 11px/1.5 var(--mono); letter-spacing: 0.04em; text-align: center; }
+  #msg[hidden] { display: none; }
+  #tune { max-height: calc(100vh - 78px); overflow-y: auto; }
+  #tune select { display: block; width: 100%; margin-top: 8px; padding: 6px 4px; background: rgba(5, 8, 14, 0.9);
+    border: 1px solid var(--edge); color: var(--ink); font: 11px/1.2 var(--mono); }
+  #tune select:focus-visible { outline: 1px solid var(--dim); outline-offset: 2px; }
+  #tune { background: rgba(3, 6, 11, 0.94); }
+
+  /* the UI sits over the scene but lets the pointer through, so the animals still react */
+  #ui { position: fixed; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; pointer-events: none; padding: 24px; }
+
+  #clock { font: 300 clamp(72px, 15vw, 210px)/1 var(--serif); letter-spacing: -0.02em; color: var(--ink);
+    text-shadow: 0 2px 36px rgba(2, 16, 26, 0.75), 0 0 2px rgba(2, 16, 26, 0.5); }
+  #clock small { font-size: 0.22em; letter-spacing: 0.08em; margin-left: 0.25em; color: var(--dim);
+    font-family: var(--mono); text-transform: uppercase; }
+  #date { margin-top: 10px; font: 13px/1 var(--mono); letter-spacing: 0.22em; text-transform: uppercase;
+    color: var(--dim); text-shadow: 0 0 6px rgba(2, 10, 16, 0.95), 0 1px 14px rgba(2, 16, 26, 0.9); }
+
+  #links { display: flex; gap: clamp(18px, 3.2vw, 44px); margin-top: clamp(30px, 7vh, 72px); }
+  .slot { position: relative; pointer-events: auto; }
+  .spot { display: flex; flex-direction: column; align-items: center; gap: 12px; text-decoration: none;
+    pointer-events: auto; outline: none; }
+  button.spot { border: 0; background: none; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+  .tile { position: relative; width: clamp(92px, 9.5vw, 132px); aspect-ratio: 1; display: grid;
+    place-items: center; background: var(--tile); border: 1px solid var(--edge);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    box-shadow: 0 10px 30px rgba(1, 12, 20, 0.45);
+    transition: transform .18s ease, border-color .18s ease, background .18s ease; }
+  /* the site's own icon sits on a light plate, so dark icons (black logos) stay visible on the dark tile */
+  .tile img { width: 54%; height: 54%; padding: 7%; object-fit: contain; image-rendering: auto;
+    border-radius: 22%; background: rgba(244, 238, 226, 0.94); }
+  .spot.empty .tile { border-style: dashed; }
+  .spot.empty .letter { color: var(--dim); font-weight: 300; }
+  .tile .letter { font: 500 clamp(30px, 3.4vw, 46px)/1 var(--mono); color: var(--accent); letter-spacing: -0.04em; }
+  .tile .key { position: absolute; right: 7px; bottom: 5px; font: 10px/1 var(--mono); color: var(--dim); opacity: 0.8; }
+  .tile::before, .tile::after { content: ""; position: absolute; width: 9px; height: 9px;
+    border: 1px solid var(--accent); opacity: 0.85; transition: opacity .18s; }
+  .tile::before { left: -1px; top: -1px; border-right: 0; border-bottom: 0; }
+  .tile::after { right: -1px; bottom: -1px; border-left: 0; border-top: 0; }
+  .name { font: 12px/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim);
+    text-shadow: 0 0 6px rgba(2, 10, 16, 0.95), 0 1px 12px rgba(2, 16, 26, 0.9); transition: color .18s; }
+  .spot:hover .tile, .spot:focus-visible .tile { transform: translateY(-4px); border-color: var(--accent);
+    background: var(--tile-hover); }
+  .spot:hover .name, .spot:focus-visible .name { color: var(--ink); }
+
+  /* small "edit" button on each filled tile, shown on hover (always faintly on touch screens) */
+  .edit { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 4px 6px; border: 0;
+    background: rgba(3, 10, 16, 0.6); color: var(--dim); font: 9px/1 var(--mono); letter-spacing: 0.12em;
+    text-transform: uppercase; cursor: pointer; opacity: 0; transition: opacity .15s; }
+  .slot:hover .edit, .edit:focus-visible { opacity: 1; }
+  .edit:hover { color: var(--ink); }
+  @media (hover: none) { .edit { opacity: 0.7; } }
+
+  /* add / edit panel */
+  #editor { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; padding: 16px;
+    background: rgba(2, 8, 14, 0.5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  #editor[hidden] { display: none; }
+  #editor .panel { width: min(380px, 100%); padding: 22px; background: rgba(5, 18, 28, 0.94);
+    border: 1px solid var(--edge); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); color: var(--ink);
+    font: 12px/1.4 var(--mono); }
+  #editor h2 { margin: 0 0 16px; font: 500 11px/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--dim); }
+  #editor label { display: block; margin-bottom: 14px; font-size: 10px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--dim); }
+  #editor input { display: block; width: 100%; margin-top: 4px; padding: 8px 0; border: 0;
+    border-bottom: 1px solid var(--edge); background: transparent; color: var(--ink); outline: none;
+    font: 15px/1.2 var(--mono); letter-spacing: 0; text-transform: none; }
+  #editor input:focus { border-bottom-color: #f1e8d8; }
+  #editor .err { min-height: 16px; margin: 0 0 8px; color: #ff9b8a; }
+  #editor .row { display: flex; gap: 6px; align-items: center; }
+  #editor .row button { padding: 9px 12px; border: 1px solid var(--edge); background: transparent;
+    color: var(--ink); font: 11px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer; }
+  #editor .row button:hover { background: rgba(244, 238, 226, 0.12); }
+  #editor .row .go { background: rgba(244, 238, 226, 0.16); }
+  #editor .row .spacer { flex: 1; }
+  #editor .reset { margin-top: 14px; padding: 0; border: 0; background: none; color: var(--dim);
+    font: 10px/1 var(--mono); letter-spacing: 0.08em; text-decoration: underline; cursor: pointer; }
+
+  /* scene + theme switcher */
+  #switch { position: fixed; z-index: 5; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex;
+    align-items: center; gap: 2px; padding: 4px; background: var(--tile); border: 1px solid var(--edge);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); opacity: 0.55; transition: opacity .2s;
+    max-width: calc(100vw - 24px); }
+  #switch:hover, #switch:focus-within { opacity: 1; }
+  #switch button { padding: 8px 12px; border: 0; background: transparent; color: var(--dim);
+    font: 11px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer; white-space: nowrap; }
+  #switch button:hover { color: var(--ink); }
+  #switch button.on { color: var(--ink); background: rgba(244, 238, 226, 0.12); }
+  #switch .sep { width: 1px; align-self: stretch; margin: 4px 6px; background: var(--edge); }
+  /* tune panel: a gear in the top corner opens sliders for the current scene */
+  #gear { position: fixed; z-index: 7; top: 14px; right: 14px; width: 36px; height: 36px; padding: 0;
+    display: grid; place-items: center; background: var(--tile); border: 1px solid var(--edge); color: var(--dim);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); cursor: pointer; opacity: 0.55;
+    transition: opacity .2s, color .2s; }
+  #gear:hover, #gear:focus-visible, #gear.on { opacity: 1; color: var(--ink); }
+  #gear svg { width: 18px; height: 18px; display: block; }
+  #tune { position: fixed; z-index: 7; top: 58px; right: 14px; width: min(290px, calc(100vw - 28px)); padding: 18px 18px 14px;
+    background: rgba(3, 6, 11, 0.94); border: 1px solid var(--edge); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); color: var(--ink); font: 12px/1.4 var(--mono); }
+  body.dark #tune { background: rgba(3, 6, 11, 0.94); }
+  #tune[hidden] { display: none; }
+  #tune h2 { margin: 0 0 14px; font: 500 11px/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); }
+  #tune .ctl { margin-bottom: 14px; }
+  #tune .top { display: flex; justify-content: space-between; margin-bottom: 7px; font-size: 10px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--dim); }
+  #tune .top output { color: var(--ink); letter-spacing: 0.06em; }
+  #tune input[type=range] { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 18px; margin: 0;
+    background: transparent; cursor: pointer; }
+  #tune input[type=range]::-webkit-slider-runnable-track { height: 3px; background: var(--edge); }
+  #tune input[type=range]::-moz-range-track { height: 3px; background: var(--edge); }
+  #tune input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 18px; margin-top: -7.5px;
+    background: #f1e8d8; border: 0; border-radius: 0; }
+  #tune input[type=range]::-moz-range-thumb { width: 12px; height: 18px; background: #f1e8d8; border: 0; border-radius: 0; }
+  #tune input[type=range]:focus-visible { outline: 1px solid var(--dim); outline-offset: 2px; }
+  #tune #t-hue::-webkit-slider-runnable-track { height: 5px; background: linear-gradient(90deg,
+    #3fa9d6, #5a6fe6, #b04bd8, #e8553f, #e6b94a, #7fd65a, #3fa9d6); }
+  #tune #t-hue::-moz-range-track { height: 5px; background: linear-gradient(90deg,
+    #3fa9d6, #5a6fe6, #b04bd8, #e8553f, #e6b94a, #7fd65a, #3fa9d6); }
+  #tune #t-hue::-webkit-slider-thumb { margin-top: -6.5px; }
+  #tune .ends { display: flex; justify-content: space-between; margin-top: 2px; font-size: 9px; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--dim); opacity: 0.7; }
+  #tune .reset { margin-top: 2px; padding: 0; border: 0; background: none; color: var(--dim);
+    font: 10px/1 var(--mono); letter-spacing: 0.08em; text-decoration: underline; cursor: pointer; }
+  #tune .note { margin: 8px 0 0; font-size: 9px; line-height: 1.4; color: var(--dim); opacity: 0.75; }
+
+  @media (max-width: 520px) {
+    #links { gap: 10px; }
+    .tile { width: calc((100vw - 48px - 30px) / 4); }
+    .name { font-size: 10px; letter-spacing: 0.1em; }
+    #switch button { padding: 8px 6px; font-size: 10px; letter-spacing: 0.06em; }
+  }
+  @media (prefers-reduced-motion: reduce) { .tile { transition: none; } #world { transition: none; } }
+</style>
+</head>
+<body>
+<div id="world"><img id="photo" alt=""><canvas id="ascii"></canvas><canvas id="fx"></canvas></div>
+<div id="dim"></div>
+<div id="scrim"></div>
+<p id="msg" hidden></p>
+
+<main id="ui">
+  <div id="clock" aria-live="off"></div>
+  <div id="date"></div>
+  <nav id="links" aria-label="Favourite sites"></nav>
+</main>
+
+<nav id="switch" aria-label="Scene"></nav>
+
+<script>
+(function () {
+  /* ------------------------------------------------------------------
+     YOUR FOUR SPOTS.
+     The easiest way to change them: hover a tile and click "edit" (or click a "+" tile to add a link),
+     paste the address, done. The page stores what you set in this browser.
+
+     This list is what a fresh browser shows, and what "reset all links" goes back to:
+       name   label under the tile (optional, taken from the address if left out)
+       url    where the tile goes
+       icon   optional: your own image, e.g. 'icons/mail.png'. Leave it out and the site's own
+              icon is pulled from the link automatically; if none can be loaded, a letter tile is shown.
+       accent colour of the tile corners and letter fallback (optional)
+     null = an empty slot that shows "+ Add link".
+     ------------------------------------------------------------------ */
+  var LINKS = [
+    { name: 'Gmail',     url: 'https://mail.google.com/',   accent: '#e8553f' },
+    { name: 'YouTube',   url: 'https://www.youtube.com/',   accent: '#e6b94a' },
+    { name: 'Pinterest', url: 'https://www.pinterest.com/', accent: '#f1e8d8' },
+    null
+  ];
+  var CLOCK_24H = false;   // true for 13:45 instead of 1:45 PM
+
+  /* ---------- links ---------- */
+  var SLOTS = 4;
+  var ACCENTS = ['#e8553f', '#e6b94a', '#f1e8d8', '#7fc8e8'];
+  var LINKS_KEY = 'yoruHomeLinks';
+  var box = document.getElementById('links');
+  var slots = [];          // what is on screen: one object (or null) per slot
+  var overrides = {};      // slots changed on the page: { "3": {...} } (null = emptied on purpose)
+
+  try {
+    var savedLinks = JSON.parse(window.localStorage.getItem(LINKS_KEY) || 'null');
+    if (savedLinks && typeof savedLinks === 'object' && !(savedLinks instanceof Array)) overrides = savedLinks;
+  } catch (eL) {}
+
+  /* "pinterest.com" or "https://www.pinterest.com/" -> a clean http(s) address, or null */
+  function cleanUrl(raw) {
+    var u;
+    raw = String(raw || '').trim();
+    if (!raw) return null;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) raw = 'https://' + raw;
+    try { u = new URL(raw); } catch (e) { return null; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (u.hostname.indexOf('.') < 0 && u.hostname !== 'localhost') return null;
+    return u.href;
+  }
+
+  /* a readable default label: mail.google.com -> "Google", www.pinterest.com -> "Pinterest" */
+  function niceName(url) {
+    var host = '', labels, label, n;
+    try { host = new URL(url).hostname; } catch (e) {}
+    if (/^[\d.]+$/.test(host) || host.indexOf(':') >= 0) return host || 'Link';   // an IP address: use it as it is
+    labels = host.replace(/^www\./, '').split('.');
+    n = labels.length;
+    label = n >= 2 ? labels[n - 2] : labels[0];
+    if (n >= 3 && label.length <= 3 && /^(co|com|org|net|ac|gov|edu)$/.test(label)) label = labels[n - 3];
+    return label ? label.charAt(0).toUpperCase() + label.slice(1) : 'Link';
+  }
+
+  function validItem(it, index) {
+    var url;
+    if (!it || typeof it.url !== 'string') return null;
+    url = cleanUrl(it.url);
+    if (!url) return null;
+    return {
+      name: String(it.name || niceName(url)).slice(0, 24),
+      url: url,
+      accent: /^#[0-9a-f]{3,8}$/i.test(it.accent || '') ? it.accent : ACCENTS[index % ACCENTS.length],
+      icon: typeof it.icon === 'string' ? it.icon : ''
+    };
+  }
+
+  function computeSlots() {
+    var k, src;
+    for (k = 0; k < SLOTS; k++) {
+      src = Object.prototype.hasOwnProperty.call(overrides, String(k)) ? overrides[k] : LINKS[k];
+      slots[k] = validItem(src, k);
+    }
+  }
+
+  function persistLinks() {
+    try { window.localStorage.setItem(LINKS_KEY, JSON.stringify(overrides)); } catch (e) {}
+  }
+
+  /* where to get a site's icon, best first: the icon service (large, crisp), then the site's own
+     /favicon.ico, then a second service. An icon you set yourself is used as it is. */
+  function iconSources(item) {
+    var u;
+    if (item.icon) return [item.icon];
+    try { u = new URL(item.url); } catch (e) { return []; }
+    return [
+      'https://www.google.com/s2/favicons?sz=128&domain_url=' + encodeURIComponent(u.origin),
+      u.origin + '/favicon.ico',
+      'https://icons.duckduckgo.com/ip3/' + u.hostname + '.ico'
+    ];
+  }
+
+  function makeSlot(item, index) {
+    var wrap = document.createElement('div'), el, tile, name, l, k, srcs, n, img, edit;
+    wrap.className = 'slot';
+    wrap.style.setProperty('--accent', item ? item.accent : ACCENTS[index % ACCENTS.length]);
+
+    tile = document.createElement('span');
+    tile.className = 'tile';
+    name = document.createElement('span');
+    name.className = 'name';
+
+    function appendKey() {
+      k = document.createElement('span');
+      k.className = 'key';
+      k.textContent = String(index + 1);
+      tile.appendChild(k);
+    }
+    function letter(text) {
+      tile.innerHTML = '';
+      l = document.createElement('span');
+      l.className = 'letter';
+      l.textContent = text;
+      tile.appendChild(l);
+      if (item) appendKey();
+    }
+
+    if (!item) {                                         // empty slot: a "+" tile
+      el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'spot empty';
+      el.title = 'Add a link';
+      el.onclick = function () { openEditor(index); };
+      letter('+');
+      name.textContent = 'Add link';
+      el.appendChild(tile);
+      el.appendChild(name);
+      wrap.appendChild(el);
+      return wrap;
+    }
+
+    el = document.createElement('a');
+    el.className = 'spot';
+    el.href = item.url;
+    el.title = item.name + '  (press ' + (index + 1) + ')';
+
+    /* pull the icon straight from the link; fall through the sources, then to a letter tile */
+    srcs = iconSources(item);
+    n = 0;
+    img = document.createElement('img');
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    function next() {
+      if (n >= srcs.length) { letter(item.name.charAt(0).toUpperCase() + item.name.charAt(1).toLowerCase()); return; }
+      img.src = srcs[n++];
+    }
+    img.onerror = next;
+    img.onload = function () {
+      /* the icon service answers with a 16px grey globe when it knows nothing about a site */
+      var min = (!item.icon && n === 1) ? 17 : 1;
+      if (img.naturalWidth && img.naturalWidth < min) next();
+    };
+    tile.appendChild(img);
+    appendKey();
+    next();
+
+    name.textContent = item.name;
+    el.appendChild(tile);
+    el.appendChild(name);
+    wrap.appendChild(el);
+
+    edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'edit';
+    edit.textContent = 'edit';
+    edit.title = 'Change this link';
+    edit.onclick = function () { openEditor(index); };
+    wrap.appendChild(edit);
+    return wrap;
+  }
+
+  function renderLinks() {
+    var k;
+    box.innerHTML = '';
+    for (k = 0; k < SLOTS; k++) box.appendChild(makeSlot(slots[k], k));
+  }
+
+  /* ---------- add / edit panel ---------- */
+  var editor = document.createElement('div');
+  editor.id = 'editor';
+  editor.hidden = true;
+  editor.innerHTML =
+    '<form class="panel" autocomplete="off" novalidate>' +
+      '<h2 id="edtitle">Link</h2>' +
+      '<label>Web address<input id="edurl" type="text" inputmode="url" spellcheck="false" placeholder="pinterest.com"></label>' +
+      '<label>Name (optional)<input id="edname" type="text" maxlength="24" spellcheck="false" placeholder="taken from the address"></label>' +
+      '<p class="err" id="ederr" role="alert"></p>' +
+      '<div class="row"><button type="submit" class="go">Save</button>' +
+        '<button type="button" id="edremove">Remove</button><span class="spacer"></span>' +
+        '<button type="button" id="edcancel">Cancel</button></div>' +
+      '<button type="button" class="reset" id="edreset">reset all links to the list in the file</button>' +
+    '</form>';
+  document.body.appendChild(editor);
+
+  var edUrl = document.getElementById('edurl'), edName = document.getElementById('edname');
+  var edErr = document.getElementById('ederr'), edRemove = document.getElementById('edremove');
+  var edSlot = -1;
+
+  function openEditor(index) {
+    var cur = slots[index];
+    edSlot = index;
+    document.getElementById('edtitle').textContent = (cur ? 'Change link ' : 'Add link ') + (index + 1);
+    edUrl.value = cur ? cur.url : '';
+    edName.value = cur ? cur.name : '';
+    edErr.textContent = '';
+    edRemove.style.display = cur ? '' : 'none';
+    editor.hidden = false;
+    setTimeout(function () { edUrl.focus(); edUrl.select(); }, 0);
+  }
+  function closeEditor() { editor.hidden = true; edSlot = -1; }
+  function afterChange() { persistLinks(); computeSlots(); renderLinks(); closeEditor(); }
+
+  editor.querySelector('form').addEventListener('submit', function (e) {
+    var url = cleanUrl(edUrl.value), old = slots[edSlot], name = edName.value.trim();
+    e.preventDefault();
+    if (!url) { edErr.textContent = 'That does not look like a web address (try pinterest.com).'; return; }
+    /* if the name still matches the old address's automatic name and the address changed, name it afresh */
+    if (old && old.url !== url && (!name || name === old.name)) name = '';
+    overrides[edSlot] = { name: name || niceName(url), url: url,
+      accent: old ? old.accent : ACCENTS[edSlot % ACCENTS.length], icon: old && old.url === url ? old.icon : '' };
+    afterChange();
+  });
+  edRemove.onclick = function () { overrides[edSlot] = null; afterChange(); };
+  document.getElementById('edcancel').onclick = closeEditor;
+  document.getElementById('edreset').onclick = function () { overrides = {}; afterChange(); };
+  editor.addEventListener('mousedown', function (e) { if (e.target === editor) closeEditor(); });
+
+  computeSlots();
+  renderLinks();
+
+  /* ---------- clock ---------- */
+  var clock = document.getElementById('clock');
+  var dateEl = document.getElementById('date');
+  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+    'September', 'October', 'November', 'December'];
+
+  function tick() {
+    var d = new Date(), h = d.getHours(), m = d.getMinutes();
+    var suffix = '';
+    if (!CLOCK_24H) { suffix = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12; }
+    else if (h < 10) h = '0' + h;
+    clock.textContent = h + ':' + (m < 10 ? '0' + m : m);
+    if (suffix) {
+      var s = document.createElement('small');
+      s.textContent = suffix;
+      clock.appendChild(s);
+    }
+    dateEl.textContent = DAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate();
+    document.title = clock.textContent.replace(/\s/g, '');
+  }
+  tick();
+  setInterval(tick, 5000);
+
+  /* ------------------------------------------------------------------
+     YOUR NIGHT SCENES.
+     Put each photo in the photos/ folder and list it here.
+       name       label in the switcher
+       file       path to the photo
+       weather    'petals' | 'snow' | 'rain' | 'none'   (what falls through the scene)
+       fireflies  true/false   small glowing lights drifting about
+       lanterns   true/false   paper lanterns floating up
+       pos        [x, y] 0..1, which part of the photo stays in view when the screen is a different shape
+                  than the photo (default [0.5, 0.5] = the middle)
+     The first one is shown first. The gear panel can change weather, amounts and more per scene.
+     ------------------------------------------------------------------ */
+  var PHOTOS = [
+    { name: 'Street', file: 'photos/sample-street.jpg', weather: 'rain',   fireflies: false, lanterns: true,  pos: [0.5, 0.5] },
+    { name: 'Shrine', file: 'photos/sample-shrine.jpg', weather: 'petals', fireflies: true,  lanterns: false, pos: [0.5, 0.5] },
+    { name: 'River',  file: 'photos/sample-river.jpg',  weather: 'snow',   fireflies: false, lanterns: true,  pos: [0.5, 0.5] }
+  ];
+
+  var STORE = 'yoruHome', TUNE_KEY = 'yoruHomeTune';
+  var world = document.getElementById('world'), photoEl = document.getElementById('photo');
+  var asciiEl = document.getElementById('ascii'), fxEl = document.getElementById('fx');
+  var dimEl = document.getElementById('dim'), msgEl = document.getElementById('msg');
+  var actx = asciiEl.getContext('2d'), fctx = fxEl.getContext('2d');
+  var small = document.createElement('canvas'), sctx = small.getContext('2d', { willReadFrequently: true });
+
+  var state = { scene: 0 };
+  try {
+    var sv = JSON.parse(window.localStorage.getItem(STORE) || 'null');
+    if (sv && typeof sv.scene === 'number' && sv.scene >= 0 && sv.scene < PHOTOS.length) state.scene = sv.scene;
+  } catch (e0) {}
+  (function () {                                    // ?scene=2 or ?scene=shrine
+    var q = new URLSearchParams(window.location.search).get('scene'), i;
+    if (q === null) return;
+    if (/^\d+$/.test(q) && +q < PHOTOS.length) { state.scene = +q; return; }
+    for (i = 0; i < PHOTOS.length; i++) if (PHOTOS[i].name.toLowerCase() === q.toLowerCase()) state.scene = i;
+  })();
+  function saveState() { try { window.localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) {} }
+
+  /* ---------- tuning, remembered per scene ---------- */
+  var TUNE_DEFAULT = { look: 1, detail: 300, dim: 0.25, flicker: 0.7, weather: 1, lights: 1, speed: 1, wtype: 'auto' };
+  var CONTROLS = [
+    { k: 'look', label: 'Look', min: 0, max: 1, step: 0.05, ends: ['photo', 'ascii'],
+      fmt: function (v) { return v < 0.05 ? 'photo' : v > 0.95 ? 'ascii' : Math.round(v * 100) + '% ascii'; } },
+    { k: 'detail', label: 'Detail', min: 160, max: 420, step: 10, ends: ['chunky', 'fine'],
+      fmt: function (v) { return v + ' across'; } },
+    { k: 'dim', label: 'Dim', min: 0, max: 0.8, step: 0.05,
+      fmt: function (v) { return Math.round(v * 100) + '%'; } },
+    { k: 'flicker', label: 'Flicker', min: 0, max: 1.5, step: 0.05, ends: ['still', 'lively'],
+      fmt: function (v) { return v < 0.05 ? 'off' : '×' + v.toFixed(2); } },
+    { k: 'weather', label: 'Weather amount', min: 0, max: 2, step: 0.1,
+      fmt: function (v) { return v < 0.05 ? 'none' : '×' + v.toFixed(1); }, select: 'wtype' },
+    { k: 'lights', label: 'Fireflies & lanterns', min: 0, max: 2, step: 0.1,
+      fmt: function (v) { return v < 0.05 ? 'none' : '×' + v.toFixed(1); } },
+    { k: 'speed', label: 'Speed', min: 0.3, max: 2, step: 0.05,
+      fmt: function (v) { return '×' + v.toFixed(2); } }
+  ];
+  var tunes = {};
+  try {
+    var st = JSON.parse(window.localStorage.getItem(TUNE_KEY) || 'null');
+    if (st && typeof st === 'object') tunes = st;
+  } catch (e1) {}
+  function tuneOf(i) {
+    var t = {}, k, src = tunes[PHOTOS[i].file] || {};
+    for (k in TUNE_DEFAULT) t[k] = typeof TUNE_DEFAULT[k] === 'number' ?
+      (typeof src[k] === 'number' && isFinite(src[k]) ? src[k] : TUNE_DEFAULT[k]) :
+      (typeof src[k] === 'string' ? src[k] : TUNE_DEFAULT[k]);
+    return t;
+  }
+
+  /* ---------- the picture ---------- */
+  var cur = { img: null, W: 0, H: 0, cols: 0, rows: 0, cp: 0, dpr: 1, ready: false, canRead: true,
+              lights: [], glows: [], parts: [], pkind: '' };
+  var imgCache = {}, loadTok = 0;
+  var RAMP = [['.', ','], [':', ';'], ['-', '~'], ['=', '+'], ['*', 'x'], ['#', '%'], ['@', '&']];
+
+  function hash2(x, y) { var s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return s - Math.floor(s); }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+  function loadImage(src) {
+    return new Promise(function (resolve, reject) {
+      var im;
+      if (imgCache[src]) { resolve(imgCache[src]); return; }
+      im = new Image();
+      im.onload = function () { imgCache[src] = im; resolve(im); };
+      im.onerror = function () { reject(new Error('could not load ' + src)); };
+      im.src = src;
+    });
+  }
+
+  /* photo -> a grid of lit tiles with a glyph in each, like the animal scenes */
+  function buildAscii() {
+    var t = tuneOf(state.scene), p = PHOTOS[state.scene], img = cur.img, W, H, dpr, cols, rows, cell, cp;
+    var iw, ih, Wg, Hg, sc, sw, sh, sx, sy, d, x, y, i, r, g, b, lum, gray, L, h, m, idx, mx, mn, sat, lights, k;
+    if (!img) return;
+    W = window.innerWidth; H = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    asciiEl.width = fxEl.width = Math.round(W * dpr);
+    asciiEl.height = fxEl.height = Math.round(H * dpr);
+    cols = Math.round(t.detail);
+    cp = asciiEl.width / cols;                      // one cell, in canvas pixels
+    cell = cp / dpr;
+    rows = Math.ceil(asciiEl.height / cp);
+    cur.W = W; cur.H = H; cur.cols = cols; cur.rows = rows; cur.cp = cp; cur.dpr = dpr;
+
+    iw = img.naturalWidth; ih = img.naturalHeight;
+    Wg = cols * cell; Hg = rows * cell;             // cover-fit, same crop as the photo layer
+    sc = Math.max(Wg / iw, Hg / ih);
+    sw = Wg / sc; sh = Hg / sc;
+    sx = (iw - sw) * (p.pos ? p.pos[0] : 0.5);
+    sy = (ih - sh) * (p.pos ? p.pos[1] : 0.5);
+    small.width = cols; small.height = rows;
+    sctx.imageSmoothingEnabled = true; sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(img, sx, sy, sw, sh, 0, 0, cols, rows);
+    try { d = sctx.getImageData(0, 0, cols, rows).data; }
+    catch (err) { cur.canRead = false; cur.ready = true; cur.lights = []; cur.glows = []; actx.clearRect(0, 0, asciiEl.width, asciiEl.height);
+      showMsg('The ASCII version needs this page to be opened from a web address (for example GitHub Pages), not as a local file. Showing the plain photo.'); return; }
+    cur.canRead = true; hideMsg();
+
+    actx.setTransform(1, 0, 0, 1, 0, 0);
+    actx.fillStyle = '#04060a'; actx.fillRect(0, 0, asciiEl.width, asciiEl.height);
+    actx.font = 'bold ' + Math.max(4, cp * 1.02).toFixed(1) + 'px ui-monospace, Menlo, Consolas, monospace';
+    actx.textAlign = 'center'; actx.textBaseline = 'middle';
+    lights = [];
+    for (y = 0; y < rows; y++) {
+      for (x = 0; x < cols; x++) {
+        i = (y * cols + x) * 4;
+        r = 255 * Math.pow(d[i] / 255, 0.8); g = 255 * Math.pow(d[i + 1] / 255, 0.8); b = 255 * Math.pow(d[i + 2] / 255, 0.8);
+        gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        r = clamp(gray + (r - gray) * 1.2, 0, 255); g = clamp(gray + (g - gray) * 1.2, 0, 255); b = clamp(gray + (b - gray) * 1.2, 0, 255);
+        L = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        h = hash2(x, y);
+        if (L > 0.085) {
+          m = 0.92 + 0.12 * h;                      // tiles are slightly mottled, like the engine's
+          actx.fillStyle = 'rgb(' + Math.round(clamp(r * m, 0, 255)) + ',' + Math.round(clamp(g * m, 0, 255)) + ',' + Math.round(clamp(b * m, 0, 255)) + ')';
+          actx.fillRect(x * cp, y * cp, cp + 0.6, cp + 0.6);
+          if (L > 0.14) {
+            idx = Math.min(RAMP.length - 1, Math.floor(L * 7.4));
+            actx.fillStyle = 'rgb(' + Math.round(r * 0.46) + ',' + Math.round(g * 0.46) + ',' + Math.round(b * 0.46) + ')';
+            actx.fillText(RAMP[idx][h > 0.5 ? 1 : 0], x * cp + cp / 2, y * cp + cp / 2 + cp * 0.06);
+          }
+          mx = Math.max(r, g, b); mn = Math.min(r, g, b); sat = mx > 0 ? (mx - mn) / mx : 0;
+          if (L > 0.6 || (sat > 0.5 && L > 0.34)) {
+            k = 0;                                  // 0 neon, 1 warm window, 2 white
+            if (sat > 0.55 && !(r > g && g > b && g > r * 0.45)) k = 0;
+            else if (r >= g && g >= b && sat > 0.25) k = 1;
+            else k = 2;
+            lights.push({ x: x, y: y, r: r, g: g, b: b, L: L, k: k, h: hash2(x >> 2, y >> 2) });
+          }
+        } else if (L > 0.03) {
+          actx.fillStyle = 'rgb(' + Math.round(clamp(r * 2.4, 0, 255)) + ',' + Math.round(clamp(g * 2.4, 0, 255)) + ',' + Math.round(clamp(b * 2.4, 0, 255)) + ')';
+          actx.fillText(h > 0.5 ? ',' : '.', x * cp + cp / 2, y * cp + cp / 2);
+        }
+      }
+    }
+    if (lights.length > 7000) {                     // keep the per-frame work bounded
+      var keep = 7000 / lights.length;
+      lights = lights.filter(function (c) { return hash2(c.x * 3.1, c.y * 1.7) < keep; });
+    }
+    cur.lights = lights;
+    cur.glows = pickGlows(lights);
+    cur.ready = true;
+    makeParticles();
+  }
+
+  /* the brightest spots, one per block, get a soft bloom that breathes with the flicker */
+  function pickGlows(lights) {
+    var best = {}, key, c, out = [], i;
+    for (i = 0; i < lights.length; i++) {
+      c = lights[i]; key = (c.x >> 3) + ',' + (c.y >> 3);
+      if (!best[key] || c.L > best[key].L) best[key] = c;
+    }
+    for (key in best) out.push(best[key]);
+    out.sort(function (a, b) { return b.L - a.L; });
+    return out.slice(0, 200);
+  }
+
+  /* ---------- falling things, fireflies, lanterns ---------- */
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  function makeParticles() {
+    var t = tuneOf(state.scene), p = PHOTOS[state.scene], area = (cur.cols * cur.rows) / (300 * 170), kind, n, i, a, parts = [];
+    kind = t.wtype === 'auto' ? (p.weather || 'none') : t.wtype;
+    cur.pkind = kind;
+    n = Math.round({ petals: 70, snow: 110, rain: 240 }[kind] * area * t.weather) || 0;
+    for (i = 0; i < n; i++) {
+      a = { t: kind, x: rnd(0, cur.cols), y: rnd(-4, cur.rows), ph: rnd(0, 6.28), s: Math.random() };
+      if (kind === 'petals') { a.vy = rnd(3, 6); a.vx = rnd(-2.5, 0.5); a.sw = rnd(1, 2.6); }
+      else if (kind === 'snow') { a.vy = rnd(2, 4.4); a.vx = rnd(-0.6, 0.6); a.sw = rnd(0.6, 1.6); }
+      else { a.vy = rnd(55, 90); a.vx = -9; a.sw = 0; }
+      parts.push(a);
+    }
+    if (p.fireflies) {
+      n = Math.round(34 * area * t.lights);
+      for (i = 0; i < n; i++) parts.push({ t: 'fly', bx: rnd(0, cur.cols), by: rnd(cur.rows * 0.3, cur.rows * 0.98), ph: rnd(0, 6.28),
+        ax: rnd(5, 16), ay: rnd(3, 8), fx: rnd(0.15, 0.4), fy: rnd(0.2, 0.5), pf: rnd(0.6, 1.6), s: Math.random() });
+    }
+    if (p.lanterns) {
+      n = Math.round(9 * Math.sqrt(area) * t.lights);
+      for (i = 0; i < n; i++) parts.push({ t: 'lantern', x: rnd(0, cur.cols), y: rnd(-6, cur.rows + 6), vy: rnd(-3.8, -2.2),
+        sw: rnd(1.5, 3.2), ph: rnd(0, 6.28), red: Math.random() < 0.28, s: Math.random() });
+    }
+    cur.parts = parts;
+  }
+
+  var PET = ['*', '"', '`', "'"], SNOW = ['*', '.', '+'];
+
+  function stepParticles(dt, T) {
+    var parts = cur.parts, i, a, cols = cur.cols, rows = cur.rows;
+    for (i = 0; i < parts.length; i++) {
+      a = parts[i];
+      if (a.t === 'petals' || a.t === 'snow') {
+        a.y += a.vy * dt; a.x += (a.vx + Math.sin(T * 1.1 + a.ph) * a.sw) * dt;
+        if (a.y > rows + 2) { a.y = -2; a.x = rnd(0, cols); }
+        if (a.x < -3) a.x += cols + 6; else if (a.x > cols + 3) a.x -= cols + 6;
+      } else if (a.t === 'rain') {
+        a.y += a.vy * dt; a.x += a.vx * dt;
+        if (a.y > rows + 3) { a.y = rnd(-12, -2); a.x = rnd(0, cols + 30); }
+      } else if (a.t === 'lantern') {
+        a.y += a.vy * dt; a.x += Math.sin(T * 0.5 + a.ph) * a.sw * dt;
+        if (a.y < -7) { a.y = rows + rnd(3, 10); a.x = rnd(0, cols); }
+      }
+    }
+  }
+
+  function tile(g, cp, x, y, w, h, col, alpha, glyph, gcol) {
+    g.globalAlpha = alpha; g.fillStyle = col; g.fillRect(x * cp, y * cp, w * cp, h * cp);
+    if (glyph) { g.fillStyle = gcol; g.fillText(glyph, (x + w / 2) * cp, (y + h / 2) * cp + cp * 0.06); }
+    g.globalAlpha = 1;
+  }
+
+  function sprite(g, cp, x, y, rad, rgb, a) {
+    var gr = g.createRadialGradient(x * cp, y * cp, 0, x * cp, y * cp, rad * cp);
+    gr.addColorStop(0, 'rgba(' + rgb + ',' + a.toFixed(3) + ')'); gr.addColorStop(1, 'rgba(' + rgb + ',0)');
+    g.fillStyle = gr; g.fillRect((x - rad) * cp, (y - rad) * cp, rad * 2 * cp, rad * 2 * cp);
+  }
+
+  /* how bright each kind of light is at time T (1 = as photographed) */
+  function flick(c, T) {
+    var v, n, k;
+    if (c.k === 0) {                                // neon: fast hum with the odd stutter
+      v = 0.9 + 0.14 * Math.sin(T * (6 + c.h * 6) + c.h * 40);
+      n = hash2(Math.floor(T * 5 + c.h * 60), c.h * 17);
+      if (n > 0.93) v *= 0.3 + 0.4 * hash2(c.h * 9, Math.floor(T * 11));
+    } else if (c.k === 1) {                         // windows: slow, now and then one goes dark
+      v = 0.92 + 0.1 * Math.sin(T * 0.5 + c.h * 22);
+      k = Math.floor(T / (16 + c.h * 30) + c.h * 9);
+      if (hash2(k, c.h * 31) > 0.93) v *= 0.3;
+    } else {                                        // white lights: a gentle twinkle
+      v = 0.95 + 0.1 * Math.sin(T * 2.2 + c.h * 40);
+    }
+    return v;
+  }
+
+  var vals = null;
+
+  function drawFx(dt, T) {
+    var g = fctx, cp = cur.cp, t = tuneOf(state.scene), fl = t.flicker, i, c, v, a, lights = cur.lights, parts = cur.parts, gl, soft;
+    soft = 0.35 + 0.65 * t.look;                    // on the plain photo the flicker is gentler
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, fxEl.width, fxEl.height);
+    g.font = 'bold ' + Math.max(4, cp * 1.02).toFixed(1) + 'px ui-monospace, Menlo, Consolas, monospace';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+
+    if (fl > 0.01 && lights.length) {
+      if (!vals || vals.length !== lights.length) vals = new Float32Array(lights.length);
+      g.globalCompositeOperation = 'source-over';
+      for (i = 0; i < lights.length; i++) {         // dips: darken the cell
+        c = lights[i]; v = clamp(1 + (flick(c, T) - 1) * fl, 0.3, 1.4); vals[i] = v;
+        if (v < 0.97) { g.fillStyle = 'rgba(3,5,9,' + ((1 - v) * 0.5 * soft).toFixed(3) + ')'; g.fillRect(c.x * cp, c.y * cp, cp + 0.6, cp + 0.6); }
+      }
+      g.globalCompositeOperation = 'lighter';
+      for (i = 0; i < lights.length; i++) {         // surges: add light
+        v = vals[i];
+        if (v > 1.03) { c = lights[i]; g.fillStyle = 'rgba(' + (c.r | 0) + ',' + (c.g | 0) + ',' + (c.b | 0) + ',' + ((v - 1) * 0.9 * soft).toFixed(3) + ')'; g.fillRect(c.x * cp, c.y * cp, cp + 0.6, cp + 0.6); }
+      }
+      for (i = 0; i < cur.glows.length; i++) {      // soft bloom
+        gl = cur.glows[i]; v = clamp(1 + (flick(gl, T) - 1) * fl, 0, 1.4);
+        sprite(g, cp, gl.x + 0.5, gl.y + 0.5, 6 + gl.L * 4, (gl.r | 0) + ',' + (gl.g | 0) + ',' + (gl.b | 0), 0.2 * v * soft);
+      }
+      g.globalCompositeOperation = 'source-over';
+    }
+
+    for (i = 0; i < parts.length; i++) {
+      a = parts[i];
+      if (a.t === 'petals') {
+        tile(g, cp, a.x, a.y, 1, 1, 'rgb(255,190,214)', 0.62, PET[(a.s * 4) | 0], 'rgb(176,86,120)');
+      } else if (a.t === 'snow') {
+        tile(g, cp, a.x, a.y, 1, 1, 'rgb(236,242,255)', 0.5 + 0.2 * a.s, SNOW[(a.s * 3) | 0], 'rgb(120,134,170)');
+      } else if (a.t === 'rain') {
+        g.globalAlpha = 0.28 + 0.3 * a.s; g.fillStyle = 'rgb(190,210,240)';
+        g.fillText('/', a.x * cp + cp / 2, a.y * cp); g.fillText('/', (a.x + 0.7) * cp + cp / 2, (a.y + 1) * cp);
+        g.globalAlpha = 1;
+      }
+    }
+    for (i = 0; i < parts.length; i++) {            // lights over the rest
+      a = parts[i];
+      if (a.t === 'fly') {
+        var fx = a.bx + Math.sin(T * a.fx + a.ph) * a.ax + Math.sin(T * a.fx * 2.3 + a.ph * 1.7) * 1.8,
+            fy = a.by + Math.sin(T * a.fy + a.ph * 1.3) * a.ay, pulse = Math.pow(Math.max(0, Math.sin(T * a.pf + a.ph)), 2);
+        if (pulse > 0.02) {
+          g.globalCompositeOperation = 'lighter'; sprite(g, cp, fx + 0.5, fy + 0.5, 5, '210,255,120', 0.55 * pulse); g.globalCompositeOperation = 'source-over';
+          tile(g, cp, fx, fy, 1, 1, 'rgb(226,255,140)', 0.35 + 0.65 * pulse, '*', 'rgb(110,150,30)');
+        }
+      } else if (a.t === 'lantern') {
+        var lt = 0.85 + 0.15 * Math.sin(T * 3.1 + a.ph * 5), col = a.red ? '255,92,48' : '255,178,76';
+        g.globalCompositeOperation = 'lighter'; sprite(g, cp, a.x + 1, a.y + 1.5, 9, col, 0.42 * lt); g.globalCompositeOperation = 'source-over';
+        tile(g, cp, a.x, a.y, 2, 3, 'rgb(' + col + ')', 0.9, '0', a.red ? 'rgb(130,30,14)' : 'rgb(150,86,20)');
+        tile(g, cp, a.x + 0.5, a.y + 1, 1, 1, 'rgb(255,236,170)', 0.75 * lt, '', '');
+      }
+    }
+  }
+
+  /* ---------- the loop ---------- */
+  var T = 0, last = 0, lastDraw = 0;
+  function frame(ts) {
+    var dt, t;
+    window.requestAnimationFrame(frame);
+    if (!cur.ready || !cur.canRead) { last = ts; return; }
+    if (ts - lastDraw < 30) return;
+    dt = Math.min(0.06, (ts - (last || ts)) / 1000); last = ts; lastDraw = ts;
+    t = tuneOf(state.scene);
+    dt *= t.speed; T += dt;
+    stepParticles(dt, T);
+    drawFx(dt, T);
+  }
+
+  /* ---------- scene changes ---------- */
+  function showMsg(text) { msgEl.textContent = text; msgEl.hidden = false; }
+  function hideMsg() { msgEl.hidden = true; }
+
+  function applyLook() {
+    var t = tuneOf(state.scene);
+    asciiEl.style.opacity = String(t.look);
+    dimEl.style.opacity = String(t.dim);
+  }
+
+  function showScene(i) {
+    var p, tok;
+    state.scene = i; saveState();
+    p = PHOTOS[i]; tok = ++loadTok;
+    world.className = 'off'; cur.ready = false; cur.parts = []; cur.lights = []; cur.glows = [];
+    applyLook(); paintSwitch(); syncTune();
+    loadImage(p.file).then(function (img) {
+      if (tok !== loadTok) return;
+      cur.img = img; photoEl.src = p.file; photoEl.style.objectPosition = (p.pos ? p.pos[0] * 100 : 50) + '% ' + (p.pos ? p.pos[1] * 100 : 50) + '%';
+      buildAscii();
+      world.className = '';
+    }).catch(function () {
+      if (tok !== loadTok) return;
+      showMsg('Could not load ' + p.file + '. Check the file name in the PHOTOS list and that the photo is in the photos folder.');
+      world.className = '';
+    });
+  }
+
+  var resizeTimer = 0;
+  window.addEventListener('resize', function () {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(function () { if (cur.img) buildAscii(); }, 160);
+  });
+
+  /* ---------- switcher ---------- */
+  var sw = document.getElementById('switch');
+  function paintSwitch() {
+    var kids = sw.querySelectorAll('button[data-i]'), k, t = tuneOf(state.scene);
+    for (k = 0; k < kids.length; k++) kids[k].className = (+kids[k].getAttribute('data-i') === state.scene) ? 'on' : '';
+    document.getElementById('lookbtn').textContent = t.look > 0.5 ? 'ascii' : 'photo';
+  }
+  PHOTOS.forEach(function (p, i) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('data-i', String(i)); b.textContent = p.name;
+    b.onclick = function () { if (i !== state.scene) showScene(i); };
+    sw.appendChild(b);
+  });
+  (function () {
+    var sep = document.createElement('span'), b = document.createElement('button');
+    sep.className = 'sep'; sw.appendChild(sep);
+    b.type = 'button'; b.id = 'lookbtn'; b.title = 'Switch between the photo and the ASCII version (P)';
+    b.onclick = toggleLook; sw.appendChild(b);
+  })();
+
+  function setTune(patch) {
+    var name = PHOTOS[state.scene].file, t = tuneOf(state.scene), k;
+    for (k in patch) t[k] = patch[k];
+    tunes[name] = t;
+    try { window.localStorage.setItem(TUNE_KEY, JSON.stringify(tunes)); } catch (e) {}
+  }
+  var lastLook = 1;
+  function toggleLook() {
+    var t = tuneOf(state.scene);
+    if (t.look > 0.05) { lastLook = t.look; setTune({ look: 0 }); } else setTune({ look: lastLook > 0.05 ? lastLook : 1 });
+    applyLook(); paintSwitch(); syncTune();
+  }
+
+  /* ---------- gear + tune panel ---------- */
+  var gear = document.createElement('button');
+  gear.id = 'gear'; gear.type = 'button'; gear.title = 'Tune the scene';
+  gear.setAttribute('aria-label', 'Tune the scene'); gear.setAttribute('aria-expanded', 'false');
+  gear.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+    '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/></svg>';
+  document.body.appendChild(gear);
+
+  var tune = document.createElement('div');
+  tune.id = 'tune'; tune.hidden = true;
+  (function () {
+    var html = '<h2 id="t-title">Tune</h2>';
+    CONTROLS.forEach(function (c) {
+      html += '<div class="ctl"><div class="top"><span>' + c.label + '</span><output id="o-' + c.k + '"></output></div>' +
+        '<input id="t-' + c.k + '" type="range" min="' + c.min + '" max="' + c.max + '" step="' + c.step + '">' +
+        (c.ends ? '<div class="ends"><span>' + c.ends[0] + '</span><span>' + c.ends[1] + '</span></div>' : '') +
+        (c.select ? '<select id="t-' + c.select + '" aria-label="Weather type"><option value="auto">weather: as in the photo</option>' +
+          '<option value="petals">petals</option><option value="snow">snow</option><option value="rain">rain</option>' +
+          '<option value="none">none</option></select>' : '') + '</div>';
+    });
+    html += '<button type="button" class="reset" id="t-reset">reset this scene</button>';
+    tune.innerHTML = html;
+  })();
+  document.body.appendChild(tune);
+
+  function syncTune() {
+    var t = tuneOf(state.scene);
+    CONTROLS.forEach(function (c) {
+      document.getElementById('t-' + c.k).value = t[c.k];
+      document.getElementById('o-' + c.k).textContent = c.fmt(t[c.k]);
+    });
+    document.getElementById('t-wtype').value = t.wtype;
+    document.getElementById('t-title').textContent = 'Tune · ' + PHOTOS[state.scene].name;
+  }
+
+  var detailTimer = 0;
+  CONTROLS.forEach(function (c) {
+    document.getElementById('t-' + c.k).addEventListener('input', function (e) {
+      var patch = {}; patch[c.k] = parseFloat(e.target.value);
+      setTune(patch); syncTune();
+      if (c.k === 'look' || c.k === 'dim') { applyLook(); paintSwitch(); }
+      else if (c.k === 'weather' || c.k === 'lights') makeParticles();
+      else if (c.k === 'detail') { window.clearTimeout(detailTimer); detailTimer = window.setTimeout(buildAscii, 160); }
+    });
+  });
+  document.getElementById('t-wtype').addEventListener('change', function (e) { setTune({ wtype: e.target.value }); makeParticles(); });
+  document.getElementById('t-reset').onclick = function () {
+    delete tunes[PHOTOS[state.scene].file];
+    try { window.localStorage.setItem(TUNE_KEY, JSON.stringify(tunes)); } catch (e) {}
+    syncTune(); applyLook(); paintSwitch(); buildAscii();
+  };
+
+  function openTune() { syncTune(); tune.hidden = false; gear.className = 'on'; gear.setAttribute('aria-expanded', 'true'); }
+  function closeTune() { tune.hidden = true; gear.className = ''; gear.setAttribute('aria-expanded', 'false'); }
+  gear.onclick = function () { if (tune.hidden) openTune(); else closeTune(); };
+  document.addEventListener('mousedown', function (e) {
+    if (!tune.hidden && !tune.contains(e.target) && !gear.contains(e.target)) closeTune();
+  });
+  document.addEventListener('touchstart', function (e) {
+    if (!tune.hidden && !tune.contains(e.target) && !gear.contains(e.target)) closeTune();
+  }, { passive: true });
+
+  /* ---------- keys: 1-4 open the spots, S next scene, P photo/ascii, Esc closes panels ---------- */
+  document.addEventListener('keydown', function (e) {
+    var tag = e.target && e.target.tagName, n;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!editor.hidden) { if (e.key === 'Escape') closeEditor(); return; }
+    if (!tune.hidden && e.key === 'Escape') { closeTune(); return; }
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key >= '1' && e.key <= '4') {
+      n = +e.key - 1;
+      if (slots[n]) window.location.href = slots[n].url;
+    } else if (e.key === 's' || e.key === 'S') showScene((state.scene + 1) % PHOTOS.length);
+    else if (e.key === 'p' || e.key === 'P') toggleLook();
+  });
+
+  document.addEventListener('visibilitychange', function () { last = 0; });
+  window.requestAnimationFrame(frame);
+  showScene(state.scene);
+})();
+</script>
+</body>
+</html>
