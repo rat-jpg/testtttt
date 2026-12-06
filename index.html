@@ -446,14 +446,14 @@
        weather    'petals' | 'snow' | 'rain' | 'none'   (what falls through the scene)
        fireflies  true/false   small glowing lights drifting about
        lanterns   true/false   paper lanterns floating up
+       tune       optional starting values for this photo's gear-panel sliders, e.g. { dim: 0.3, weather: 0.7 }
        pos        [x, y] 0..1, which part of the photo stays in view when the screen is a different shape
                   than the photo (default [0.5, 0.5] = the middle)
      The first one is shown first. The gear panel can change weather, amounts and more per scene.
      ------------------------------------------------------------------ */
   var PHOTOS = [
-    { name: 'Street', file: 'photos/sample-street.jpg', weather: 'rain',   fireflies: false, lanterns: true,  pos: [0.5, 0.5] },
-    { name: 'Shrine', file: 'photos/sample-shrine.jpg', weather: 'petals', fireflies: true,  lanterns: false, pos: [0.5, 0.5] },
-    { name: 'River',  file: 'photos/sample-river.jpg',  weather: 'snow',   fireflies: false, lanterns: true,  pos: [0.5, 0.5] }
+    { name: 'Night street', file: 'photos/night-street.jpg', weather: 'rain', fireflies: true, lanterns: true, pos: [0.5, 0.5],
+      tune: { weather: 0.7, dim: 0.3 } }      // optional: starting values for the gear panel's sliders
   ];
 
   var STORE = 'yoruHome', TUNE_KEY = 'yoruHomeTune';
@@ -500,10 +500,13 @@
     if (st && typeof st === 'object') tunes = st;
   } catch (e1) {}
   function tuneOf(i) {
-    var t = {}, k, src = tunes[PHOTOS[i].file] || {};
-    for (k in TUNE_DEFAULT) t[k] = typeof TUNE_DEFAULT[k] === 'number' ?
-      (typeof src[k] === 'number' && isFinite(src[k]) ? src[k] : TUNE_DEFAULT[k]) :
-      (typeof src[k] === 'string' ? src[k] : TUNE_DEFAULT[k]);
+    var t = {}, k, src = tunes[PHOTOS[i].file] || {}, base = PHOTOS[i].tune || {}, def;
+    for (k in TUNE_DEFAULT) {
+      def = base[k] !== undefined ? base[k] : TUNE_DEFAULT[k];
+      t[k] = typeof TUNE_DEFAULT[k] === 'number' ?
+        (typeof src[k] === 'number' && isFinite(src[k]) ? src[k] : def) :
+        (typeof src[k] === 'string' ? src[k] : def);
+    }
     return t;
   }
 
@@ -805,7 +808,7 @@
     for (k = 0; k < kids.length; k++) kids[k].className = (+kids[k].getAttribute('data-i') === state.scene) ? 'on' : '';
     document.getElementById('lookbtn').textContent = t.look > 0.5 ? 'ascii' : 'photo';
   }
-  PHOTOS.forEach(function (p, i) {
+  if (PHOTOS.length > 1) PHOTOS.forEach(function (p, i) {
     var b = document.createElement('button');
     b.type = 'button'; b.setAttribute('data-i', String(i)); b.textContent = p.name;
     b.onclick = function () { if (i !== state.scene) showScene(i); };
@@ -813,7 +816,7 @@
   });
   (function () {
     var sep = document.createElement('span'), b = document.createElement('button');
-    sep.className = 'sep'; sw.appendChild(sep);
+    sep.className = 'sep'; if (PHOTOS.length > 1) sw.appendChild(sep);
     b.type = 'button'; b.id = 'lookbtn'; b.title = 'Switch between the photo and the ASCII version (P)';
     b.onclick = toggleLook; sw.appendChild(b);
   })();
@@ -903,7 +906,7 @@
     if (e.key >= '1' && e.key <= '4') {
       n = +e.key - 1;
       if (slots[n]) window.location.href = slots[n].url;
-    } else if (e.key === 's' || e.key === 'S') showScene((state.scene + 1) % PHOTOS.length);
+    } else if ((e.key === 's' || e.key === 'S') && PHOTOS.length > 1) showScene((state.scene + 1) % PHOTOS.length);
     else if (e.key === 'p' || e.key === 'P') toggleLook();
   });
 
